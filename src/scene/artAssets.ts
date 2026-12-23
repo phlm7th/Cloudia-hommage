@@ -12,6 +12,8 @@ export interface Sprite {
 export interface ArtSet {
   /** back to front: far, mid, near (only the ones that exist) */
   landscape: Sprite[];
+  /** pose sheet of the walking, grazing sheep (see SHEEP_SHEET) */
+  sheep: Sprite | null;
   clouds: Sprite[];
   storms: Sprite[];
   sun: Sprite | null;
@@ -19,10 +21,11 @@ export interface ArtSet {
   paper: Sprite | null;
 }
 
-export const EMPTY_ART: ArtSet = { landscape: [], clouds: [], storms: [], sun: null, moon: null, paper: null };
+export const EMPTY_ART: ArtSet = { landscape: [], sheep: null, clouds: [], storms: [], sun: null, moon: null, paper: null };
 
 export const ART_PATHS = {
   landscape: ['landscape/far.png', 'landscape/mid.png', 'landscape/near.png'],
+  sheep: 'landscape/sheep.png',
   clouds: ['clouds/cloud-1.png', 'clouds/cloud-2.png', 'clouds/cloud-3.png', 'clouds/cloud-4.png'],
   storms: ['clouds/storm-1.png', 'clouds/storm-2.png'],
   sun: 'celestial/sun.png',
@@ -50,15 +53,26 @@ export async function loadArt(base: string, load: Loader = loadImage): Promise<A
   const one = (path: string) => load(artUrl(path, base)).catch(() => null);
   const many = async (paths: string[]) =>
     (await Promise.all(paths.map(one))).filter((s): s is Sprite => s !== null);
-  const [landscape, clouds, storms, sun, moon, paper] = await Promise.all([
+  const [landscape, sheep, clouds, storms, sun, moon, paper] = await Promise.all([
     many(ART_PATHS.landscape),
+    one(ART_PATHS.sheep),
     many(ART_PATHS.clouds),
     many(ART_PATHS.storms),
     one(ART_PATHS.sun),
     one(ART_PATHS.moon),
     one(ART_PATHS.paper),
   ]);
-  return { landscape, clouds, storms, sun, moon, paper };
+  return { landscape, sheep, clouds, storms, sun, moon, paper };
+}
+
+/** Layout of sheep.png: cells left to right, top to bottom, in the order of FRAMES (domain/flock). */
+export const SHEEP_SHEET = { columns: 6, rows: 4, footX: 142 / 256, footY: 172 / 192, unit: 140 / 256 };
+
+/** Source rectangle of one pose; works for any export size with the same grid. */
+export function sheepCell(s: Pick<Sprite, 'width' | 'height'>, frame: number) {
+  const w = s.width / SHEEP_SHEET.columns;
+  const h = s.height / SHEEP_SHEET.rows;
+  return { x: (frame % SHEEP_SHEET.columns) * w, y: Math.floor(frame / SHEEP_SHEET.columns) * h, w, h };
 }
 
 /** Scale a landscape layer to the canvas width and sit it on the bottom edge. */

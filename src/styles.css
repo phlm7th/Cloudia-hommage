@@ -236,7 +236,13 @@ button.retry {
 }
 .credit a { pointer-events: auto; }
 .weekly { padding-bottom: 28px; }
-.credit a { color: rgba(255, 255, 255, 0.75); }
+.credit a {
+  color: rgba(255, 255, 255, 0.95);
+  /* the painted path behind it is pale */
+  background: rgba(11, 26, 51, 0.45);
+  border-radius: 8px;
+  padding: 1px 8px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .cursor { transition: none; }

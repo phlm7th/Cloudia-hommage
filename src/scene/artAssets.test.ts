@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { artUrl, ART_PATHS, layerRect, loadArt, pickCloudSprite, type Sprite } from './artAssets';
+import { artUrl, ART_PATHS, layerRect, loadArt, pickCloudSprite, sheepCell, type Sprite } from './artAssets';
 
 const sprite = (width: number, height: number): Sprite => ({ img: {} as CanvasImageSource, width, height });
 
@@ -14,6 +14,7 @@ describe('ART_PATHS', () => {
   it('lists the files documented in the README', () => {
     expect(ART_PATHS).toEqual({
       landscape: ['landscape/far.png', 'landscape/mid.png', 'landscape/near.png'],
+      sheep: 'landscape/sheep.png',
       clouds: ['clouds/cloud-1.png', 'clouds/cloud-2.png', 'clouds/cloud-3.png', 'clouds/cloud-4.png'],
       storms: ['clouds/storm-1.png', 'clouds/storm-2.png'],
       sun: 'celestial/sun.png',
@@ -28,10 +29,11 @@ describe('loadArt', () => {
     const present = new Set(['/art/watercolor/landscape/near.png', '/art/watercolor/clouds/cloud-2.png', '/art/watercolor/celestial/sun.png']);
     const load = vi.fn(async (url: string) => (present.has(url) ? sprite(1080, 900) : null));
     const art = await loadArt('/', load);
-    expect(load).toHaveBeenCalledTimes(12);
+    expect(load).toHaveBeenCalledTimes(13);
     expect(art.landscape).toHaveLength(1);
     expect(art.clouds).toHaveLength(1);
     expect(art.storms).toHaveLength(0);
+    expect(art.sheep).toBeNull();
     expect(art.sun).not.toBeNull();
     expect(art.moon).toBeNull();
     expect(art.paper).toBeNull();
@@ -47,6 +49,13 @@ describe('loadArt', () => {
 describe('layerRect', () => {
   it('fits the layer to the canvas width and anchors it to the bottom', () => {
     expect(layerRect(sprite(1080, 900), 360, 780)).toEqual({ x: 0, y: 480, w: 360, h: 300 });
+  });
+});
+
+describe('sheepCell', () => {
+  it('finds a pose on the 6 x 4 sheet', () => {
+    expect(sheepCell(sprite(1536, 768), 0)).toEqual({ x: 0, y: 0, w: 256, h: 192 });
+    expect(sheepCell(sprite(1536, 768), 17)).toEqual({ x: 1280, y: 384, w: 256, h: 192 });
   });
 });
 

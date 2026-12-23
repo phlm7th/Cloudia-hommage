@@ -10,7 +10,8 @@ import {
   sunPosition,
   type SkyPhase,
 } from '../domain/sceneMath';
-import { EMPTY_ART, layerRect, pickCloudSprite, type ArtSet, type Sprite } from './artAssets';
+import { createFlock, sheepFrame, sheepScale, settleFlock, stepFlock, type Mood } from '../domain/flock';
+import { EMPTY_ART, SHEEP_SHEET, layerRect, pickCloudSprite, sheepCell, type ArtSet, type Sprite } from './artAssets';
 
 export interface SceneState {
   hour: number;
@@ -46,6 +47,8 @@ export interface Scene {
 /** Sun/moon artwork paints the body at ~60% of the square, leaving room for the glow. */
 const CELESTIAL_BODY_RATIO = 0.6;
 const PAPER_ALPHA = 0.28;
+/** Size of the landscape artwork, the space the sheep move in. */
+const LANDSCAPE_SIZE = { width: 1080, height: 900 };
 
 /** PRD F1: canvas scene driven by real weather values. */
 export function createScene(canvas: HTMLCanvasElement): Scene {
@@ -66,6 +69,49 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
   let layout: SceneLayout | null = null;
   let paperPattern: CanvasPattern | null = null;
   let landscapeCache: { key: string; canvas: HTMLCanvasElement } | null = null;
+
+  const flock = createFlock(Math.random);
+  let sheepCache: { phase: SkyPhase; canvas: HTMLCanvasElement } | null = null;
+
+  /** The pose sheet, darkened like the landscape for dusk and night. */
+  const paintedSheep = (sheet: Sprite, phase: SkyPhase): CanvasImageSource => {
+    const tint = NIGHT_TINT[phase];
+    if (tint === 0) return sheet.img;
+    if (sheepCache?.phase === phase) return sheepCache.canvas;
+    const off = document.createElement('canvas');
+    off.width = sheet.width;
+    off.height = sheet.height;
+    const o = off.getContext('2d');
+    if (!o) return sheet.img;
+    o.drawImage(sheet.img, 0, 0);
+    o.globalCompositeOperation = 'source-atop';
+    o.fillStyle = `rgba(11,26,51,${tint})`;
+    o.fillRect(0, 0, off.width, off.height);
+    sheepCache = { phase, canvas: off };
+    return off;
+  };
+
+  const mood = (s: SceneState): Mood => ({
+    night: skyPhase(s.hour, s.sunrise, s.sunset) === 'night',
+    rain: s.precip === 'rain',
+  });
+
+  const drawFlock = (sheet: Sprite, phase: SkyPhase) => {
+    const field = layerRect(LANDSCAPE_SIZE, w, h);
+    const scale = field.w / LANDSCAPE_SIZE.width;
+    const img = paintedSheep(sheet, phase);
+    for (const s of [...flock].sort((a, b) => a.y - b.y)) {
+      const { frame, mirror } = sheepFrame(s);
+      const cell = sheepCell(sheet, frame);
+      const cw = (sheepScale(s) * scale) / SHEEP_SHEET.unit;
+      const ch = (cw * cell.h) / cell.w;
+      ctx.save();
+      ctx.translate(field.x + s.x * scale, field.y + s.y * scale);
+      if (mirror) ctx.scale(-1, 1);
+      ctx.drawImage(img, cell.x, cell.y, cell.w, cell.h, -cw * SHEEP_SHEET.footX, -ch * SHEEP_SHEET.footY, cw, ch);
+      ctx.restore();
+    }
+  };
 
   /** Landscape layers composed once per size/phase; the night/dusk tint only touches painted pixels. */
   const paintedLandscape = (phase: SkyPhase): HTMLCanvasElement | null => {
@@ -132,6 +178,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
       c.x += (4 + wind * 6) * c.s * dt;
       if (c.x - 120 * c.s > w) c.x = -120 * c.s;
     }
+    if (art.sheep) stepFlock(flock, dt, Math.random, mood(state));
     for (const d of drops) {
       if (state.precip === 'rain') {
         d.y += 600 * d.v * dt;
@@ -204,6 +251,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
     const painted = paintedLandscape(phase);
     if (painted) ctx.drawImage(painted, 0, 0, w, h);
     else drawLandscape(ctx, w, h, phase);
+    if (painted && art.sheep) drawFlock(art.sheep, phase);
 
     if (state.precip === 'rain') {
       ctx.strokeStyle = 'rgba(200,225,255,0.55)';
@@ -268,6 +316,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
     update(s) {
       const first = state === null;
       state = s;
+      // nothing walks there without animation; otherwise only the opening picture is set directly
+      if (first || reduceMotion) settleFlock(flock, mood(s));
       if (first) resize();
       else syncObjects();
       if (!raf) draw(performance.now());
@@ -281,6 +331,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
       art = next;
       paperPattern = null;
       landscapeCache = null;
+      sheepCache = null;
       if (!raf) draw(performance.now());
     },
     destroy() {
