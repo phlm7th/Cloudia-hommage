@@ -5,7 +5,7 @@ Run from the repository root (Blender 5.x, nothing else to install):
     blender -b --factory-startup -P scripts/render_watercolor_art.py -- [--out DIR] [--only far,mid,...] [--samples 48]
 
 Default output is public/art/watercolor/ and existing files are overwritten.
-Names: far mid near sheep cloud-1..4 storm-1..2 sun moon paper
+Names: far mid near far-snow mid-snow near-snow sheep cloud-1..4 storm-1..2 sun moon paper
 """
 
 import argparse
@@ -101,8 +101,46 @@ def camera(scene, location, pitch_down=0.0, ortho=None, fov=40):
     scene.camera = obj
 
 
-def paint(name, colors, scale=1.0, attribute=None, emission=0.0):
+SNOW = False  # the *-snow pictures: same scene, snow on every surface that faces up
+
+
+def blend(a, b, t):
+    return '#' + ''.join(f'{round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t):02x}' for i in (1, 3, 5))
+
+
+def snow_cover(nt, color, noise, snow_color, start):
+    """Mix snow over a colour wherever the surface faces up, with a slightly ragged border."""
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    split = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(geo.outputs['Normal'], split.inputs[0])
+    ragged = nt.nodes.new('ShaderNodeMath')
+    ragged.operation = 'MULTIPLY_ADD'
+    nt.links.new(noise.outputs[0], ragged.inputs[0])
+    ragged.inputs[1].default_value = 0.5
+    nt.links.new(split.outputs['Z'], ragged.inputs[2])
+    edge = nt.nodes.new('ShaderNodeMapRange')
+    nt.links.new(ragged.outputs[0], edge.inputs['Value'])
+    edge.inputs['From Min'].default_value = start + 0.25
+    edge.inputs['From Max'].default_value = start + 0.45
+    return mix_color(nt, edge.outputs[0], color, snow_color)
+
+
+def mix_color(nt, factor, color, other):
+    mix = nt.nodes.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    fac = next(i for i in mix.inputs if i.type == 'VALUE' and i.enabled)
+    a, b = [i for i in mix.inputs if i.type == 'RGBA']
+    nt.links.new(factor, fac)
+    nt.links.new(color, a)
+    b.default_value = srgb(other)
+    return next(o for o in mix.outputs if o.type == 'RGBA')
+
+
+def paint(name, colors, scale=1.0, attribute=None, emission=0.0, snow='#f7faff', snow_start=0.25):
     """Diffuse pigment that drifts between several tones, like an uneven wash."""
+    if SNOW and name.startswith(('leaf', 'shelter', 'hedge', 'copse', 'blade')) and 'bark' not in name:
+        colors = [blend(c, '#5f7f7c', 0.38) for c in colors]  # muted winter greens
+        snow_start = 0.02
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -122,17 +160,12 @@ def paint(name, colors, scale=1.0, attribute=None, emission=0.0):
         el[i].color = srgb(c)
     nt.links.new(noise.outputs[0], ramp.inputs[0])
     color = ramp.outputs[0]
+    if SNOW and snow:
+        color = snow_cover(nt, color, noise, snow, snow_start)
     if attribute:  # (attribute name, colour): blend toward a colour where the vertex mask is 1
         attr = nt.nodes.new('ShaderNodeAttribute')
         attr.attribute_name = attribute[0]
-        mix = nt.nodes.new('ShaderNodeMix')
-        mix.data_type = 'RGBA'
-        fac = next(s for s in mix.inputs if s.type == 'VALUE' and s.enabled)
-        a, b = [s for s in mix.inputs if s.type == 'RGBA']
-        nt.links.new(attr.outputs['Fac'], fac)
-        nt.links.new(color, a)
-        b.default_value = srgb(attribute[1])
-        color = next(s for s in mix.outputs if s.type == 'RGBA')
+        color = mix_color(nt, attr.outputs['Fac'], color, attribute[1])
     bsdf = nt.nodes.new('ShaderNodeBsdfDiffuse')
     nt.links.new(color, bsdf.inputs['Color'])
     shader = bsdf.outputs[0]
@@ -227,7 +260,10 @@ PITCH = 5.9
 
 def landscape_scene(samples):
     scene = reset(1080, 900, samples)
-    light(scene)
+    if SNOW:  # softer, cooler light
+        light(scene, sun=1.55, sun_color='#fff1e0', sky='#cfe0fa', sky_strength=0.62, angle=25)
+    else:
+        light(scene)
     camera(scene, CAM, PITCH)
     return scene
 
@@ -275,7 +311,8 @@ def far_layer(samples):
             return crest - ((Y - y0) / (dist * 0.17)) ** 2 * (top + 5) * 0.8
 
         half = dist * 0.48
-        mat = paint(f'ridge{i}', colors, 9 / dist, emission=(0.62, 0.5, 0.35, 0.18)[i])
+        mat = paint(f'ridge{i}', colors, 9 / dist, emission=(0.62, 0.5, 0.35, 0.18)[i],
+                    snow=('#c3d3e6', '#d0ddec', '#dde7f2', '#e9f0f8')[i], snow_start=-0.6)
         terrain(f'ridge{i}', height, np.linspace(-half, half, 260), np.linspace(y0 - dist * 0.24, y0 + dist * 0.05, 50), mat)
         if i >= 2:  # copses along the nearer ridges
             dark = paint(f'copse{i}', [['#7fae95', '#92bd9f'], ['#7fae74', '#97bf7c']][i - 2], 0.15, emission=0.25 if i == 2 else 0.1)
@@ -352,7 +389,7 @@ def mid_layer(samples):
         width = 0.95 - 0.4 * t
         return smoothstep(width + 0.35, width - 0.1, np.abs(X - center)) * smoothstep(22.2, 21, Y)
 
-    grass = paint('meadow', ['#9cc765', '#b9d877', '#86b75c', '#c9df86'], 0.16, attribute=('mask', '#ecd6a6'))
+    grass = paint('meadow', ['#9cc765', '#b9d877', '#86b75c', '#c9df86'], 0.16, attribute=('mask', '#d3dbe6' if SNOW else '#ecd6a6'), snow_start=-0.6)
     terrain('meadow', mid_height, np.linspace(-26, 26, 520), np.linspace(2, 36, 340), grass, mask=path)
     ground = lambda x, y: float(mid_height(np.array(x), np.array(y)))
     house(hx, hy, ground(hx, hy))
@@ -394,7 +431,7 @@ def near_layer(samples):
         wobble = 0.08 * np.sin(Y * 3.1) + 0.05 * np.sin(Y * 7.7 + 1)
         return smoothstep(0.86, 0.6, np.abs(X - path_center(Y)) + wobble)
 
-    grass = paint('grass', ['#6fae4c', '#8fc458', '#5c9c49', '#a5cf62'], 0.42, attribute=('mask', '#ead2a0'))
+    grass = paint('grass', ['#6fae4c', '#8fc458', '#5c9c49', '#a5cf62'], 0.42, attribute=('mask', '#cfd8e4' if SNOW else '#ead2a0'), snow_start=-0.6)
     terrain('grass', near_height, np.linspace(-13, 13, 620), np.linspace(-9, 8, 420), grass, mask=path)
     ground = lambda x, y: float(near_height(np.array(x), np.array(y)))
     rng = random.Random(11)
@@ -413,7 +450,8 @@ def near_layer(samples):
                 hgt = rng.uniform(0.1, 0.24)
                 k = len(verts)
                 verts += [(x + a - 0.018, y, z - 0.02), (x + a + 0.018, y, z - 0.02), (x + a + lean, y, z + hgt)]
-                faces.append((k, k + 1, k + 2))
+                if not SNOW or k % 7 == 0:  # only a few blades stick out of the snow
+                    faces.append((k, k + 1, k + 2))
         mesh(f'blades{m}', verts, faces, mat, smooth=False)
 
     # flowers in drifts rather than evenly sprinkled
@@ -432,6 +470,8 @@ def near_layer(samples):
                     a = 2 * math.pi * p / 5
                     items.append(((x + math.cos(a) * r * 0.8, y, z + math.sin(a) * r * 0.8), (r * 0.62, r * 0.35, r * 0.62)))
                 centers.append(((x, y - r * 0.35, z), (r * 0.4, r * 0.3, r * 0.4)))
+        if SNOW:
+            continue  # buried, but the random sequence stays the same as in summer
         blobs('petals', items, paint('petal' + base, [base, tint], 3, emission=0.25), detail=1)
         blobs('centers', centers, paint('center' + base, ['#f0b429' if base != '#f2c230' else '#c9822a'], 3), detail=1)
 
@@ -448,6 +488,9 @@ def near_layer(samples):
     for a, b in zip(posts, posts[1:]):
         for lift in (0.4, 0.72):
             rod('rail', (a[0] - 0.08, a[1], a[2] + lift), (b[0] + 0.08, b[1], b[2] + lift + rng.uniform(-0.03, 0.03)), 0.04, 0.036, wood)
+
+    if SNOW:
+        blobs('caps', [((x, y + 0.06, z + 0.96), (0.11, 0.1, 0.07)) for x, y, z in posts], paint('cap', ['#ffffff', '#f2f7ff'], 2))
 
     # the tree the sheep shelter under; SHELTER in src/domain/flock.ts matches its place
     tx, ty = 4.1, 1.9
@@ -552,7 +595,7 @@ def sheep_sheet(samples):
         shade = 0.34 * np.exp(-(((x - 148) / half) ** 2 + ((y - 168) / 10) ** 2) ** 1.5)
         a = img[..., 3]
         out_a = a + shade * (1 - a)
-        rgb = (img[..., :3] * a[..., None] + np.array([0.13, 0.27, 0.16]) * (shade * (1 - a))[..., None]) / np.maximum(out_a, 1e-4)[..., None]
+        rgb = (img[..., :3] * a[..., None] + np.array([0.14, 0.24, 0.24]) * (shade * (1 - a))[..., None]) / np.maximum(out_a, 1e-4)[..., None]
         out_a[out_a < 0.012] = 0
         sheet[cell] = np.concatenate([rgb, out_a[..., None]], -1)
     return sheet
@@ -776,6 +819,7 @@ LANDSCAPE = {
     'mid': (mid_layer, dict(radius=3.6, wobble=1.6, edge=1.1, wash=0.2, grain=0.035)),
     'near': (near_layer, dict(radius=3.2, wobble=1.3, edge=1.0, wash=0.2, grain=0.035)),
 }
+LANDSCAPE.update({name + '-snow': style for name, style in LANDSCAPE.items()})
 
 
 def main():
@@ -791,9 +835,12 @@ def main():
     out = os.path.abspath(args.out)
     for i, name in enumerate(names):
         if name in LANDSCAPE:
+            global SNOW
+            SNOW = name.endswith('-snow')
             build, style = LANDSCAPE[name]
-            write_png(os.path.join(out, 'landscape', name + '.png'), watercolor(render(build(args.samples), name), 100 + len(name), **style))
+            write_png(os.path.join(out, 'landscape', name + '.png'), watercolor(render(build(args.samples), name), 100 + len(name.removesuffix('-snow')), **style))
         elif name == 'sheep':
+            SNOW = False
             write_png(os.path.join(out, 'landscape', 'sheep.png'), sheep_sheet(args.samples))
         elif name in CLOUDS:
             storm = name.startswith('storm')

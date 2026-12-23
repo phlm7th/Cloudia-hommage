@@ -14,6 +14,7 @@ describe('ART_PATHS', () => {
   it('lists the files documented in the README', () => {
     expect(ART_PATHS).toEqual({
       landscape: ['landscape/far.png', 'landscape/mid.png', 'landscape/near.png'],
+      snow: ['landscape/far-snow.png', 'landscape/mid-snow.png', 'landscape/near-snow.png'],
       sheep: 'landscape/sheep.png',
       clouds: ['clouds/cloud-1.png', 'clouds/cloud-2.png', 'clouds/cloud-3.png', 'clouds/cloud-4.png'],
       storms: ['clouds/storm-1.png', 'clouds/storm-2.png'],
@@ -29,7 +30,7 @@ describe('loadArt', () => {
     const present = new Set(['/art/watercolor/landscape/near.png', '/art/watercolor/clouds/cloud-2.png', '/art/watercolor/celestial/sun.png']);
     const load = vi.fn(async (url: string) => (present.has(url) ? sprite(1080, 900) : null));
     const art = await loadArt('/', load);
-    expect(load).toHaveBeenCalledTimes(13);
+    expect(load).toHaveBeenCalledTimes(16);
     expect(art.landscape).toHaveLength(1);
     expect(art.clouds).toHaveLength(1);
     expect(art.storms).toHaveLength(0);
@@ -43,6 +44,16 @@ describe('loadArt', () => {
     const load = async (url: string) => sprite(url.includes('far') ? 1 : url.includes('mid') ? 2 : 3, 1);
     const art = await loadArt('/', load);
     expect(art.landscape.map((s) => s.width)).toEqual([1, 2, 3]);
+  });
+});
+
+describe('loadArt snow', () => {
+  it('uses the snowy landscape only when all three layers exist', async () => {
+    const all = await loadArt('/', async () => sprite(1080, 900));
+    expect(all.snow).toHaveLength(3);
+    const partial = await loadArt('/', async (url) => (url.includes('mid-snow') ? null : sprite(1080, 900)));
+    expect(partial.snow).toEqual([]);
+    expect(partial.landscape).toHaveLength(3);
   });
 });
 

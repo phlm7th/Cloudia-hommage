@@ -12,6 +12,8 @@ export interface Sprite {
 export interface ArtSet {
   /** back to front: far, mid, near (only the ones that exist) */
   landscape: Sprite[];
+  /** the same layers under snow; empty unless all of them exist, so the two never mix */
+  snow: Sprite[];
   /** pose sheet of the walking, grazing sheep (see SHEEP_SHEET) */
   sheep: Sprite | null;
   clouds: Sprite[];
@@ -21,10 +23,11 @@ export interface ArtSet {
   paper: Sprite | null;
 }
 
-export const EMPTY_ART: ArtSet = { landscape: [], sheep: null, clouds: [], storms: [], sun: null, moon: null, paper: null };
+export const EMPTY_ART: ArtSet = { landscape: [], snow: [], sheep: null, clouds: [], storms: [], sun: null, moon: null, paper: null };
 
 export const ART_PATHS = {
   landscape: ['landscape/far.png', 'landscape/mid.png', 'landscape/near.png'],
+  snow: ['landscape/far-snow.png', 'landscape/mid-snow.png', 'landscape/near-snow.png'],
   sheep: 'landscape/sheep.png',
   clouds: ['clouds/cloud-1.png', 'clouds/cloud-2.png', 'clouds/cloud-3.png', 'clouds/cloud-4.png'],
   storms: ['clouds/storm-1.png', 'clouds/storm-2.png'],
@@ -53,8 +56,9 @@ export async function loadArt(base: string, load: Loader = loadImage): Promise<A
   const one = (path: string) => load(artUrl(path, base)).catch(() => null);
   const many = async (paths: string[]) =>
     (await Promise.all(paths.map(one))).filter((s): s is Sprite => s !== null);
-  const [landscape, sheep, clouds, storms, sun, moon, paper] = await Promise.all([
+  const [landscape, snow, sheep, clouds, storms, sun, moon, paper] = await Promise.all([
     many(ART_PATHS.landscape),
+    many(ART_PATHS.snow),
     one(ART_PATHS.sheep),
     many(ART_PATHS.clouds),
     many(ART_PATHS.storms),
@@ -62,7 +66,7 @@ export async function loadArt(base: string, load: Loader = loadImage): Promise<A
     one(ART_PATHS.moon),
     one(ART_PATHS.paper),
   ]);
-  return { landscape, sheep, clouds, storms, sun, moon, paper };
+  return { landscape, snow: snow.length === ART_PATHS.snow.length ? snow : [], sheep, clouds, storms, sun, moon, paper };
 }
 
 /** Layout of sheep.png: cells left to right, top to bottom, in the order of FRAMES (domain/flock). */

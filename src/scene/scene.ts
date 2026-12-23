@@ -1,5 +1,6 @@
 import {
   HORIZON,
+  approach,
   celestialOpacity,
   cloudCount,
   moonPoint,
@@ -30,6 +31,9 @@ interface Drop { x: number; y: number; v: number; phase: number }
 
 const MAX_DPR = 2;
 
+/** Which set of landscape layers: bare ground or under snow. */
+type Ground = 'landscape' | 'snow';
+
 /** Where the overlay text sits (canvas px), so the sun and moon avoid it. */
 export interface SceneLayout {
   textTop: number;
@@ -47,6 +51,8 @@ export interface Scene {
 /** Sun/moon artwork paints the body at ~60% of the square, leaving room for the glow. */
 const CELESTIAL_BODY_RATIO = 0.6;
 const PAPER_ALPHA = 0.28;
+/** How long the snow takes to cover the landscape, and to melt again. */
+const SNOW_SECONDS = 3;
 /** Size of the landscape artwork, the space the sheep move in. */
 const LANDSCAPE_SIZE = { width: 1080, height: 900 };
 
@@ -68,26 +74,28 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
   let art: ArtSet = EMPTY_ART;
   let layout: SceneLayout | null = null;
   let paperPattern: CanvasPattern | null = null;
-  let landscapeCache: { key: string; canvas: HTMLCanvasElement } | null = null;
+  let landscapeCache: Partial<Record<Ground, { key: string; canvas: HTMLCanvasElement }>> = {};
+  /** 0 = bare, 1 = under snow */
+  let snowCover = 0;
 
   const flock = createFlock(Math.random);
-  let sheepCache: { phase: SkyPhase; canvas: HTMLCanvasElement } | null = null;
+  let shadedCache = new Map<Sprite, { color: string; img: CanvasImageSource }>();
 
-  /** The pose sheet, darkened like the landscape for dusk and night. */
-  const paintedSheep = (sheet: Sprite, phase: SkyPhase): CanvasImageSource => {
-    const tint = NIGHT_TINT[phase];
-    if (tint === 0) return sheet.img;
-    if (sheepCache?.phase === phase) return sheepCache.canvas;
+  /** A sprite with a colour laid over its painted pixels. Kept until the colour changes: doing it per frame is slow. */
+  const shaded = (sprite: Sprite, color: string | null): CanvasImageSource => {
+    if (!color) return sprite.img;
+    const cached = shadedCache.get(sprite);
+    if (cached?.color === color) return cached.img;
     const off = document.createElement('canvas');
-    off.width = sheet.width;
-    off.height = sheet.height;
+    off.width = sprite.width;
+    off.height = sprite.height;
     const o = off.getContext('2d');
-    if (!o) return sheet.img;
-    o.drawImage(sheet.img, 0, 0);
+    if (!o) return sprite.img;
+    o.drawImage(sprite.img, 0, 0);
     o.globalCompositeOperation = 'source-atop';
-    o.fillStyle = `rgba(11,26,51,${tint})`;
+    o.fillStyle = color;
     o.fillRect(0, 0, off.width, off.height);
-    sheepCache = { phase, canvas: off };
+    shadedCache.set(sprite, { color, img: off });
     return off;
   };
 
@@ -99,7 +107,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
   const drawFlock = (sheet: Sprite, phase: SkyPhase) => {
     const field = layerRect(LANDSCAPE_SIZE, w, h);
     const scale = field.w / LANDSCAPE_SIZE.width;
-    const img = paintedSheep(sheet, phase);
+    const img = shaded(sheet, NIGHT_TINT[phase] ? `rgba(11,26,51,${NIGHT_TINT[phase]})` : null);
     for (const s of [...flock].sort((a, b) => a.y - b.y)) {
       const { frame, mirror } = sheepFrame(s);
       const cell = sheepCell(sheet, frame);
@@ -114,18 +122,20 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
   };
 
   /** Landscape layers composed once per size/phase; the night/dusk tint only touches painted pixels. */
-  const paintedLandscape = (phase: SkyPhase): HTMLCanvasElement | null => {
-    if (!art.landscape.length) return null;
+  const paintedLandscape = (phase: SkyPhase, ground: Ground): HTMLCanvasElement | null => {
+    const layers = art[ground];
+    if (!layers.length) return null;
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
     const key = `${w}x${h}@${dpr}:${phase}`;
-    if (landscapeCache?.key === key) return landscapeCache.canvas;
+    const cached = landscapeCache[ground];
+    if (cached?.key === key) return cached.canvas;
     const off = document.createElement('canvas');
     off.width = Math.round(w * dpr);
     off.height = Math.round(h * dpr);
     const o = off.getContext('2d');
     if (!o) return null;
     o.scale(dpr, dpr);
-    for (const layer of art.landscape) {
+    for (const layer of layers) {
       const r = layerRect(layer, w, h);
       o.drawImage(layer.img, r.x, r.y, r.w, r.h);
     }
@@ -135,7 +145,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
       o.fillStyle = `rgba(11,26,51,${tint})`;
       o.fillRect(0, 0, w, h);
     }
-    landscapeCache = { key, canvas: off };
+    landscapeCache[ground] = { key, canvas: off };
     return off;
   };
 
@@ -178,6 +188,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
       c.x += (4 + wind * 6) * c.s * dt;
       if (c.x - 120 * c.s > w) c.x = -120 * c.s;
     }
+    snowCover = approach(snowCover, state.precip === 'snow' ? 1 : 0, dt, SNOW_SECONDS);
     if (art.sheep) stepFlock(flock, dt, Math.random, mood(state));
     for (const d of drops) {
       if (state.precip === 'rain') {
@@ -233,7 +244,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
 
     const stormy = state.precip !== 'none';
     const cloudColor = stormy ? 'rgba(220,228,238,0.92)' : 'rgba(255,255,255,0.85)';
-    const shade = phase === 'night' ? 'brightness(0.55)' : stormy || state.cloud >= 80 ? 'brightness(0.82)' : 'none';
+    const shade = phase === 'night' ? 'rgba(0,0,0,0.45)' : stormy || state.cloud >= 80 ? 'rgba(0,0,0,0.18)' : null;
     clouds.forEach((c, i) => {
       const sprite = pickCloudSprite(art, i, stormy);
       if (!sprite) {
@@ -242,14 +253,20 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
       }
       const cw = c.s * Math.min(w, 480) * (stormy ? 0.8 : 0.5);
       const ch = (cw * sprite.height) / sprite.width;
-      ctx.save();
-      ctx.filter = shade;
-      ctx.drawImage(sprite.img, c.x - cw * 0.2, c.y - ch * 0.5, cw, ch);
-      ctx.restore();
+      ctx.drawImage(shaded(sprite, shade), c.x - cw * 0.2, c.y - ch * 0.5, cw, ch);
     });
 
-    const painted = paintedLandscape(phase);
-    if (painted) ctx.drawImage(painted, 0, 0, w, h);
+    const painted = paintedLandscape(phase, 'landscape');
+    const snowy = snowCover > 0 ? paintedLandscape(phase, 'snow') : null;
+    if (painted) {
+      if (!snowy || snowCover < 1) ctx.drawImage(painted, 0, 0, w, h);
+      if (snowy) {
+        ctx.save();
+        ctx.globalAlpha = snowCover;
+        ctx.drawImage(snowy, 0, 0, w, h);
+        ctx.restore();
+      }
+    }
     else drawLandscape(ctx, w, h, phase);
     if (painted && art.sheep) drawFlock(art.sheep, phase);
 
@@ -317,7 +334,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
       const first = state === null;
       state = s;
       // nothing walks there without animation; otherwise only the opening picture is set directly
-      if (first || reduceMotion) settleFlock(flock, mood(s));
+      if (first || reduceMotion) {
+        settleFlock(flock, mood(s));
+        snowCover = s.precip === 'snow' ? 1 : 0;
+      }
       if (first) resize();
       else syncObjects();
       if (!raf) draw(performance.now());
@@ -330,8 +350,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene {
     setArt(next) {
       art = next;
       paperPattern = null;
-      landscapeCache = null;
-      sheepCache = null;
+      landscapeCache = {};
+      shadedCache = new Map();
       if (!raf) draw(performance.now());
     },
     destroy() {

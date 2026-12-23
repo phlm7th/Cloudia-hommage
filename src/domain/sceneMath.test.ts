@@ -1,3 +1,4 @@
+import { approach } from './sceneMath';
 import { describe, it, expect } from 'vitest';
 import { toHourFraction } from './sceneMath';
 
@@ -78,5 +79,14 @@ describe('celestialOpacity', () => {
   it('hides it while it rains or snows', () => {
     expect(celestialOpacity(100, 'rain')).toBe(0);
     expect(celestialOpacity(100, 'snow')).toBe(0);
+  });
+});
+
+describe('approach', () => {
+  it('moves steadily and stops at the target, both ways', () => {
+    expect(approach(0, 1, 0.5, 2)).toBeCloseTo(0.25);
+    expect(approach(0.9, 1, 1, 2)).toBe(1);
+    expect(approach(0.1, 0, 1, 2)).toBe(0);
+    expect(approach(1, 1, 1, 2)).toBe(1);
   });
 });

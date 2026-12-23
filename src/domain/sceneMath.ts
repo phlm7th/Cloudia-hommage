@@ -82,3 +82,9 @@ export function particleCount(kind: 'none' | 'rain' | 'snow', pop: number): numb
   if (kind === 'snow') return Math.min(100, Math.round(20 + pop * 0.8));
   return 0;
 }
+
+/** One step of a steady 0..1 change that takes `seconds` for the whole way. */
+export function approach(value: number, target: number, dt: number, seconds: number): number {
+  const step = dt / seconds;
+  return value < target ? Math.min(target, value + step) : Math.max(target, value - step);
+}
