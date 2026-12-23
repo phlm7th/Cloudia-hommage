@@ -1,26 +1,25 @@
-"""Model the Cloudia scenery in Blender and paint the renders as watercolor PNGs.
+"""Model the Cloudia scenery in Blender and paint the renders as watercolor WebP pictures.
 
 Run from the repository root (Blender 5.x, nothing else to install):
 
     blender -b --factory-startup -P scripts/render_watercolor_art.py -- [--out DIR] [--only far,mid,...] [--samples 48]
 
 Default output is public/art/watercolor/ and existing files are overwritten.
-Names: far mid near far-snow mid-snow near-snow sheep cloud-1..4 storm-1..2 sun moon paper
+Names: far mid near, each also with -snow -dusk -night -night-snow; sheep cloud-1..4 storm-1..2 sun moon paper
 """
 
 import argparse
 import math
 import os
 import random
-import struct
 import sys
 import tempfile
-import zlib
 
 import bpy
 import numpy as np
 from mathutils import Vector
 
+QUALITY = 92  # WebP
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # --------------------------------------------------------------------------- scene helpers
@@ -102,6 +101,20 @@ def camera(scene, location, pitch_down=0.0, ortho=None, fov=40):
 
 
 SNOW = False  # the *-snow pictures: same scene, snow on every surface that faces up
+TIME = 'day'  # or 'dusk' (also used at dawn) or 'night'
+# distant ridges glow a little by themselves, as haze does; this tints that haze
+HAZE = {'day': '#ffffff', 'dusk': '#e0aeb4', 'night': '#40557f'}
+
+
+def daylight(scene):
+    if TIME == 'dusk':  # the sun is low behind the hills: warm rims, cool fronts, long shadows toward us
+        light(scene, (-0.12, -1, -0.6), 3.3, '#ffb27a', '#e8bcc4', 0.72, 8)
+    elif TIME == 'night':  # moonlight
+        light(scene, (0.55, 0.6, -0.9), 0.42 if SNOW else 0.62, '#a8c0ff', '#4a66a8', 0.24 if SNOW else 0.34, 8)
+    elif SNOW:  # softer, cooler light
+        light(scene, sun=1.55, sun_color='#fff1e0', sky='#cfe0fa', sky_strength=0.62, angle=25)
+    else:
+        light(scene)
 
 
 def blend(a, b, t):
@@ -171,7 +184,17 @@ def paint(name, colors, scale=1.0, attribute=None, emission=0.0, snow='#f7faff',
     shader = bsdf.outputs[0]
     if emission:
         em = nt.nodes.new('ShaderNodeEmission')
-        nt.links.new(color, em.inputs['Color'])
+        haze = color
+        if TIME != 'day':
+            tint = nt.nodes.new('ShaderNodeMix')
+            tint.data_type = 'RGBA'
+            tint.blend_type = 'MULTIPLY'
+            next(i for i in tint.inputs if i.type == 'VALUE' and i.enabled).default_value = 1
+            a, b = [i for i in tint.inputs if i.type == 'RGBA']
+            nt.links.new(color, a)
+            b.default_value = srgb(HAZE[TIME])
+            haze = next(o for o in tint.outputs if o.type == 'RGBA')
+        nt.links.new(haze, em.inputs['Color'])
         ms = nt.nodes.new('ShaderNodeMixShader')
         ms.inputs[0].default_value = emission
         nt.links.new(shader, ms.inputs[1])
@@ -260,10 +283,7 @@ PITCH = 5.9
 
 def landscape_scene(samples):
     scene = reset(1080, 900, samples)
-    if SNOW:  # softer, cooler light
-        light(scene, sun=1.55, sun_color='#fff1e0', sky='#cfe0fa', sky_strength=0.62, angle=25)
-    else:
-        light(scene)
+    daylight(scene)
     camera(scene, CAM, PITCH)
     return scene
 
@@ -337,12 +357,36 @@ def mid_height(X, Y):
 HOUSE = (-6.3, 23.0)
 
 
+def lit_window():
+    mat = bpy.data.materials.new('lit')
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    em = nt.nodes.new('ShaderNodeEmission')
+    em.inputs['Color'].default_value = srgb('#ffd078')
+    em.inputs['Strength'].default_value = 1.0
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    nt.links.new(em.outputs[0], out.inputs['Surface'])
+    return mat
+
+
+def window_light(x, y, z):
+    data = bpy.data.lights.new('window', 'POINT')
+    data.energy = 16
+    data.color = srgb('#ffb45a')[:3]
+    data.shadow_soft_size = 0.25
+    obj = bpy.data.objects.new('window', data)
+    obj.location = (x, y, z)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 def house(x, y, z):
     s = 1.0
     wall = paint('wall', ['#fdf6e6', '#f6ead2', '#fffaf0'], 0.9)
     roof = paint('roof', ['#cf5a45', '#e07a5a', '#b9483c'], 1.3)
     wood = paint('wood', ['#7c563c', '#91684a'], 2)
-    glass = paint('glass', ['#7fb2c9', '#a5cddb'], 2)
+    glass = lit_window() if TIME == 'night' else paint('glass', ['#7fb2c9', '#a5cddb'], 2)
     w, d, h, g = 2.1 * s, 1.5 * s, 1.75 * s, 1.35 * s  # half width, half depth, wall height, gable height
     b = z - 0.6
     v = [(x - w, y - d, b), (x + w, y - d, b), (x + w, y + d, b), (x - w, y + d, b),
@@ -369,6 +413,8 @@ def house(x, y, z):
     for wx in (-1.1, 1.5):
         parts.append(box('frame', x + wx, f - 0.02, z + 0.85, 0.36, 0.05, 0.38, wood))
         parts.append(box('window', x + wx, f - 0.05, z + 0.85, 0.28, 0.05, 0.3, glass))
+        if TIME == 'night':
+            parts.append(window_light(x + wx, f - 0.75, z + 0.75))
     pivot = bpy.data.objects.new('house', None)
     pivot.location = (x, y, z)
     bpy.context.scene.collection.objects.link(pivot)
@@ -764,6 +810,16 @@ def halo(img, color, reach, strength, seed):
     return np.concatenate([rgb, out_a[..., None]], -1)
 
 
+def window_glow(img):
+    """Warm light spreading from the lit windows, the only bright yellow in the night pictures."""
+    rgb, a = img[..., :3], img[..., 3]
+    lit = np.clip((rgb[..., 0] - 0.8) / 0.1, 0, 1) * np.clip((rgb[..., 0] - rgb[..., 2] - 0.25) / 0.1, 0, 1) * a
+    glow = 1.5 * blur(lit, 9) + 2.2 * blur(lit, 26)
+    glow = np.clip(glow, 0, 0.8)[..., None]
+    out = 1 - (1 - rgb) * (1 - glow * np.array([1.0, 0.72, 0.34]))
+    return np.concatenate([out, a[..., None]], -1)
+
+
 def paper():
     """Tileable cold-press paper, lit from the upper left."""
     rng = np.random.default_rng(21)
@@ -778,26 +834,20 @@ def paper():
 # --------------------------------------------------------------------------- files
 
 
-def write_png(path, img):
-    data = np.clip(np.round(img * 255), 0, 255).astype(np.uint8)
-    h, w, c = data.shape
-    if c == 4:
-        data[data[..., 3] == 0] = 0
+def write_image(path, img):
+    """Save a (H, W, 3 or 4) picture with straight alpha as WebP."""
+    h, w, c = img.shape
     if c == 3:
-        data, c = data[..., :1], 1
-    flat = data.reshape(h, w * c).astype(np.int16)
-    left = np.pad(flat, ((0, 0), (c, 0)))[:, :-c]
-    up = np.pad(flat, ((1, 0), (0, 0)))[:-1]
-    diag = np.pad(up, ((0, 0), (c, 0)))[:, :-c]
-    base = left + up - diag
-    pa, pb, pc = abs(base - left), abs(base - up), abs(base - diag)
-    pred = np.where((pa <= pb) & (pa <= pc), left, np.where(pb <= pc, up, diag))
-    rows = np.concatenate([np.full((h, 1), 4, np.uint8), (flat - pred).astype(np.uint8)], 1)
-    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+        img = np.concatenate([img, np.ones((h, w, 1))], -1)
+    pixels = np.clip(img, 0, 1).astype(np.float32)
+    pixels[pixels[..., 3] < 0.5 / 255] = 0
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'wb') as fh:
-        fh.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, {1: 0, 4: 6}[c], 0, 0, 0))
-                 + chunk(b'IDAT', zlib.compress(rows.tobytes(), 9)) + chunk(b'IEND', b''))
+    out = bpy.data.images.new('out', w, h, alpha=True)
+    out.alpha_mode = 'STRAIGHT'
+    out.pixels.foreach_set(pixels[::-1].ravel())
+    out.file_format = 'WEBP'
+    out.save(filepath=path, quality=QUALITY)
+    bpy.data.images.remove(out)
     print(f'wrote {path} {w}x{h} {os.path.getsize(path) // 1024} KB')
 
 
@@ -819,7 +869,7 @@ LANDSCAPE = {
     'mid': (mid_layer, dict(radius=3.6, wobble=1.6, edge=1.1, wash=0.2, grain=0.035)),
     'near': (near_layer, dict(radius=3.2, wobble=1.3, edge=1.0, wash=0.2, grain=0.035)),
 }
-LANDSCAPE.update({name + '-snow': style for name, style in LANDSCAPE.items()})
+LANDSCAPE.update({name + kind: style for name, style in LANDSCAPE.items() for kind in ('-snow', '-dusk', '-night', '-night-snow')})
 
 
 def main():
@@ -835,25 +885,29 @@ def main():
     out = os.path.abspath(args.out)
     for i, name in enumerate(names):
         if name in LANDSCAPE:
-            global SNOW
+            global SNOW, TIME
             SNOW = name.endswith('-snow')
+            TIME = next((t for t in ('dusk', 'night') if t in name), 'day')
             build, style = LANDSCAPE[name]
-            write_png(os.path.join(out, 'landscape', name + '.png'), watercolor(render(build(args.samples), name), 100 + len(name.removesuffix('-snow')), **style))
+            img = watercolor(render(build(args.samples), name), 100 + len(name.split('-')[0]), **style)
+            if name.startswith('mid-night'):
+                img = window_glow(img)
+            write_image(os.path.join(out, 'landscape', name + '.webp'), img)
         elif name == 'sheep':
-            SNOW = False
-            write_png(os.path.join(out, 'landscape', 'sheep.png'), sheep_sheet(args.samples))
+            SNOW, TIME = False, 'day'
+            write_image(os.path.join(out, 'landscape', 'sheep.webp'), sheep_sheet(args.samples))
         elif name in CLOUDS:
             storm = name.startswith('storm')
             img = watercolor(render(cloud_scene(name, args.samples), name), CLOUDS[name][0], radius=5 if storm else 4,
                              wobble=4 if storm else 3, edge=0.6, wash=0.18 if storm else 0.1, grain=0.03,
                              soft=9 if storm else 6, fray=0.5)
-            write_png(os.path.join(out, 'clouds', name + '.png'), img)
+            write_image(os.path.join(out, 'clouds', name + '.webp'), img)
         elif name in ('sun', 'moon'):
             img = watercolor(render(celestial_scene(name, args.samples), name), 40, radius=4, wobble=1.0, edge=0.8, wash=0.22, grain=0.05)
             img = halo(img, (1.0, 0.82, 0.42), 0.62, 0.6, 3) if name == 'sun' else halo(img, (0.95, 0.95, 0.86), 0.6, 0.4, 4)
-            write_png(os.path.join(out, 'celestial', name + '.png'), img)
+            write_image(os.path.join(out, 'celestial', name + '.webp'), img)
         elif name == 'paper':
-            write_png(os.path.join(out, 'paper.png'), paper())
+            write_image(os.path.join(out, 'paper.webp'), paper())
         else:
             sys.exit(f'unknown picture: {name}')
 

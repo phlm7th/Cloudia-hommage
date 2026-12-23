@@ -30,7 +30,7 @@ export interface Sheep {
   walked: number;
 }
 
-/** Order of the pictures in sheep.png, all drawn facing left (scripts/render_watercolor_art.py). */
+/** Order of the pictures in sheep.webp, all drawn facing left (scripts/render_watercolor_art.py). */
 export const FRAMES = {
   /** 0-7: one stride */
   walk: 8,

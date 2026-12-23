@@ -1,36 +1,35 @@
 import { describe, it, expect, vi } from 'vitest';
-import { artUrl, ART_PATHS, layerRect, loadArt, pickCloudSprite, sheepCell, type Sprite } from './artAssets';
+import { artUrl, ART_PATHS, layerRect, loadArt, loadVariants, pickCloudSprite, sheepCell, type Sprite } from './artAssets';
 
 const sprite = (width: number, height: number): Sprite => ({ img: {} as CanvasImageSource, width, height });
 
 describe('artUrl', () => {
   it('resolves under the app base path (GitHub Pages sub-path)', () => {
-    expect(artUrl('landscape/far.png', '/cloudia/')).toBe('/cloudia/art/watercolor/landscape/far.png');
-    expect(artUrl('paper.png', '/')).toBe('/art/watercolor/paper.png');
+    expect(artUrl('landscape/far.webp', '/cloudia/')).toBe('/cloudia/art/watercolor/landscape/far.webp');
+    expect(artUrl('paper.webp', '/')).toBe('/art/watercolor/paper.webp');
   });
 });
 
 describe('ART_PATHS', () => {
   it('lists the files documented in the README', () => {
     expect(ART_PATHS).toEqual({
-      landscape: ['landscape/far.png', 'landscape/mid.png', 'landscape/near.png'],
-      snow: ['landscape/far-snow.png', 'landscape/mid-snow.png', 'landscape/near-snow.png'],
-      sheep: 'landscape/sheep.png',
-      clouds: ['clouds/cloud-1.png', 'clouds/cloud-2.png', 'clouds/cloud-3.png', 'clouds/cloud-4.png'],
-      storms: ['clouds/storm-1.png', 'clouds/storm-2.png'],
-      sun: 'celestial/sun.png',
-      moon: 'celestial/moon.png',
-      paper: 'paper.png',
+      landscape: ['landscape/far.webp', 'landscape/mid.webp', 'landscape/near.webp'],
+      sheep: 'landscape/sheep.webp',
+      clouds: ['clouds/cloud-1.webp', 'clouds/cloud-2.webp', 'clouds/cloud-3.webp', 'clouds/cloud-4.webp'],
+      storms: ['clouds/storm-1.webp', 'clouds/storm-2.webp'],
+      sun: 'celestial/sun.webp',
+      moon: 'celestial/moon.webp',
+      paper: 'paper.webp',
     });
   });
 });
 
 describe('loadArt', () => {
   it('keeps the files that load and drops missing ones', async () => {
-    const present = new Set(['/art/watercolor/landscape/near.png', '/art/watercolor/clouds/cloud-2.png', '/art/watercolor/celestial/sun.png']);
+    const present = new Set(['/art/watercolor/landscape/near.webp', '/art/watercolor/clouds/cloud-2.webp', '/art/watercolor/celestial/sun.webp']);
     const load = vi.fn(async (url: string) => (present.has(url) ? sprite(1080, 900) : null));
     const art = await loadArt('/', load);
-    expect(load).toHaveBeenCalledTimes(16);
+    expect(load).toHaveBeenCalledTimes(13);
     expect(art.landscape).toHaveLength(1);
     expect(art.clouds).toHaveLength(1);
     expect(art.storms).toHaveLength(0);
@@ -47,13 +46,14 @@ describe('loadArt', () => {
   });
 });
 
-describe('loadArt snow', () => {
-  it('uses the snowy landscape only when all three layers exist', async () => {
-    const all = await loadArt('/', async () => sprite(1080, 900));
-    expect(all.snow).toHaveLength(3);
-    const partial = await loadArt('/', async (url) => (url.includes('mid-snow') ? null : sprite(1080, 900)));
-    expect(partial.snow).toEqual([]);
-    expect(partial.landscape).toHaveLength(3);
+describe('loadVariants', () => {
+  it('keeps a landscape for dusk, night or snow only when all three layers exist', async () => {
+    const all = await loadVariants('/', async () => sprite(1080, 900));
+    expect(Object.keys(all).sort()).toEqual(['dusk', 'night', 'nightSnow', 'snow']);
+    expect(all.dusk).toHaveLength(3);
+    const missing = '/art/watercolor/landscape/mid-night-snow.webp';
+    const partial = await loadVariants('/', async (url) => (url === missing ? null : sprite(1080, 900)));
+    expect(Object.keys(partial).sort()).toEqual(['dusk', 'night', 'snow']);
   });
 });
 

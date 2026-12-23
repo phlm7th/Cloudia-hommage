@@ -3,17 +3,21 @@
  * Every file is optional: a missing one leaves the procedural drawing in place.
  */
 
+import type { LandscapeKind } from '../domain/landscape';
+
 export interface Sprite {
   img: CanvasImageSource;
   width: number;
   height: number;
 }
 
+export type Variant = Exclude<LandscapeKind, 'day'>;
+
 export interface ArtSet {
   /** back to front: far, mid, near (only the ones that exist) */
   landscape: Sprite[];
-  /** the same layers under snow; empty unless all of them exist, so the two never mix */
-  snow: Sprite[];
+  /** the same layers in other light and weather; a kind is there only with all its layers, so two never mix */
+  variants: Partial<Record<Variant, Sprite[]>>;
   /** pose sheet of the walking, grazing sheep (see SHEEP_SHEET) */
   sheep: Sprite | null;
   clouds: Sprite[];
@@ -23,17 +27,25 @@ export interface ArtSet {
   paper: Sprite | null;
 }
 
-export const EMPTY_ART: ArtSet = { landscape: [], snow: [], sheep: null, clouds: [], storms: [], sun: null, moon: null, paper: null };
+export const EMPTY_ART: ArtSet = { landscape: [], variants: {}, sheep: null, clouds: [], storms: [], sun: null, moon: null, paper: null };
 
 export const ART_PATHS = {
-  landscape: ['landscape/far.png', 'landscape/mid.png', 'landscape/near.png'],
-  snow: ['landscape/far-snow.png', 'landscape/mid-snow.png', 'landscape/near-snow.png'],
-  sheep: 'landscape/sheep.png',
-  clouds: ['clouds/cloud-1.png', 'clouds/cloud-2.png', 'clouds/cloud-3.png', 'clouds/cloud-4.png'],
-  storms: ['clouds/storm-1.png', 'clouds/storm-2.png'],
-  sun: 'celestial/sun.png',
-  moon: 'celestial/moon.png',
-  paper: 'paper.png',
+  landscape: ['landscape/far.webp', 'landscape/mid.webp', 'landscape/near.webp'],
+  sheep: 'landscape/sheep.webp',
+  clouds: ['clouds/cloud-1.webp', 'clouds/cloud-2.webp', 'clouds/cloud-3.webp', 'clouds/cloud-4.webp'],
+  storms: ['clouds/storm-1.webp', 'clouds/storm-2.webp'],
+  sun: 'celestial/sun.webp',
+  moon: 'celestial/moon.webp',
+  paper: 'paper.webp',
+};
+
+const layersOf = (suffix: string) => ['far', 'mid', 'near'].map((layer) => `landscape/${layer}-${suffix}.webp`);
+
+export const VARIANT_PATHS: Record<Variant, string[]> = {
+  snow: layersOf('snow'),
+  dusk: layersOf('dusk'),
+  night: layersOf('night'),
+  nightSnow: layersOf('night-snow'),
 };
 
 export function artUrl(path: string, base: string): string {
@@ -52,13 +64,13 @@ export function loadImage(url: string): Promise<Sprite | null> {
 
 type Loader = (url: string) => Promise<Sprite | null>;
 
+/** Everything but the landscape variants, which loadVariants fetches afterwards. */
 export async function loadArt(base: string, load: Loader = loadImage): Promise<ArtSet> {
   const one = (path: string) => load(artUrl(path, base)).catch(() => null);
   const many = async (paths: string[]) =>
     (await Promise.all(paths.map(one))).filter((s): s is Sprite => s !== null);
-  const [landscape, snow, sheep, clouds, storms, sun, moon, paper] = await Promise.all([
+  const [landscape, sheep, clouds, storms, sun, moon, paper] = await Promise.all([
     many(ART_PATHS.landscape),
-    many(ART_PATHS.snow),
     one(ART_PATHS.sheep),
     many(ART_PATHS.clouds),
     many(ART_PATHS.storms),
@@ -66,10 +78,22 @@ export async function loadArt(base: string, load: Loader = loadImage): Promise<A
     one(ART_PATHS.moon),
     one(ART_PATHS.paper),
   ]);
-  return { landscape, snow: snow.length === ART_PATHS.snow.length ? snow : [], sheep, clouds, storms, sun, moon, paper };
+  return { landscape, variants: {}, sheep, clouds, storms, sun, moon, paper };
 }
 
-/** Layout of sheep.png: cells left to right, top to bottom, in the order of FRAMES (domain/flock). */
+/** The landscape for dusk, night and snow. Separate, so the first picture does not wait for them. */
+export async function loadVariants(base: string, load: Loader = loadImage): Promise<ArtSet['variants']> {
+  const variants: ArtSet['variants'] = {};
+  await Promise.all(
+    (Object.keys(VARIANT_PATHS) as Variant[]).map(async (kind) => {
+      const layers = await Promise.all(VARIANT_PATHS[kind].map((p) => load(artUrl(p, base)).catch(() => null)));
+      if (layers.every((l): l is Sprite => l !== null)) variants[kind] = layers;
+    }),
+  );
+  return variants;
+}
+
+/** Layout of sheep.webp: cells left to right, top to bottom, in the order of FRAMES (domain/flock). */
 export const SHEEP_SHEET = { columns: 6, rows: 4, footX: 142 / 256, footY: 172 / 192, unit: 140 / 256 };
 
 /** Source rectangle of one pose; works for any export size with the same grid. */
